@@ -1,0 +1,32 @@
+{
+  "name": "sieve-rate-limiter",
+  "version": "0.1.0",
+  "description": "Verification harness for AI-generated tests, using a rate-limiter mini-domain",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json",
+    "test:watch": "vitest",
+    "test:baseline": "vitest run tests/agent-baseline",
+    "test:properties": "vitest run tests/properties",
+    "mutate:baseline": "stryker run stryker.baseline.conf.json",
+    "mutate:properties": "stryker run stryker.properties.conf.json",
+    "report": "node --import tsx scripts/make-scoreboard.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
