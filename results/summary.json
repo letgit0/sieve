@@ -1,0 +1,35 @@
+{
+  "generatedAt": "2026-12-25T04:58:50.638Z",
+  "formula": "(killed + timeout) / (killed + survived + timeout + noCoverage) * 100",
+  "summaries": [
+    {
+      "suite": "agent-baseline",
+      "total": 273,
+      "killed": 141,
+      "survived": 86,
+      "timeout": 0,
+      "noCoverage": 46,
+      "runtimeError": 0,
+      "compileError": 0,
+      "ignored": 0,
+      "mutationScore": 51.65,
+      "scoreDenominator": 273,
+      "sourceReport": "reports/mutation/baseline.json"
+    },
+    {
+      "suite": "properties",
+      "total": 273,
+      "killed": 71,
+      "survived": 42,
+      "timeout": 0,
+      "noCoverage": 28,
+      "runtimeError": 132,
+      "compileError": 0,
+      "ignored": 0,
+      "mutationScore": 50.35,
+      "scoreDenominator": 141,
+      "sourceReport": "reports/mutation/properties.json"
+    }
+  ],
+  "notes": []
+}
