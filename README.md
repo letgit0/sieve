@@ -9,37 +9,44 @@ This repo treats AI-generated tests as a claim to verify, not a result to trust.
 - **Agent baseline** (`tests/agent-baseline/`) — a plausible test suite an agent might write from `SPEC.md`.
 - **Property invariants** (`tests/properties/`) — fast-check properties encoding the spec's invariants.
 
-Both suites are measured with [Stryker](https://stryker-mutator.io/) mutation testing. Surviving mutants are manually triaged in `results/notes.md` to separate real blind spots from equivalent/noise.
+Both suites are measured with [Stryker](https://stryker-mutator.io/) mutation testing over the same 273 mutants in `src/rate-limiter.ts`. The raw JSON reports are committed so every number below is independently verifiable, and surviving mutants are manually triaged in `results/notes.md`.
 
 ## Results (receipts)
 
-Source of truth: [`results/summary.md`](results/summary.md) / [`results/summary.json`](results/summary.json) (generated 2026-12-25T04:58:50.638Z, commit `da67bad`).
+Source of truth: [`results/summary.md`](results/summary.md) / [`results/summary.json`](results/summary.json), generated from the committed raw Stryker reports at commit `f8c2d4e`.
 
 `mutationScore = (killed + timeout) / (killed + survived + timeout + noCoverage) * 100`
 
 | Suite | Total | Killed | Survived | Timeout | No coverage | Runtime err | Compile err | Ignored | Score % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | agent-baseline | 273 | 141 | 86 | 0 | 46 | 0 | 0 | 0 | 51.65 |
-| properties | 273 | 71 | 42 | 0 | 28 | 132 | 0 | 0 | 50.35 |
+| properties | 273 | 203 | 42 | 0 | 28 | 0 | 0 | 0 | 74.36 |
 
-> Note: the properties run had 132 runtime errors (excluded from the score denominator by Stryker's formula), so the two scores are not directly apples-to-apples. See `results/notes.md`.
+Head-to-head (identical mutant IDs across both runs):
+
+| Killed by both | Killed by properties only | Killed by baseline only | Survived by both | No coverage in both | Union killed | Union score % |
+|---:|---:|---:|---:|---:|---:|---:|
+| 133 | 70 | 8 | 32 | 19 | 211 | 77.29 |
+
+**Verdict:** the spec-encoded property suite kills 70 mutants the agent baseline misses and loses only 8 (almost all in the `RateLimiter` wrapper, which the pure properties suite does not cover): net +62 mutants, +22.71 score points. The agent baseline cannot be trusted as a proxy for spec coverage.
 
 ## Key findings (from survivor inspection)
 
-Concrete blind spots / gaps recorded in [`results/notes.md`](results/notes.md):
+Concrete blind spots / ambiguities recorded in [`results/notes.md`](results/notes.md):
 
-1. **Zero-cost / empty-id boundary missed by the agent baseline.** Mutants that accepted `cost == 0` as invalid (`#58`) and accepted an empty `requestId` (`#76`) survived the baseline suite but were killed by property invariants (INV15 / INV13). The baseline never exercised these boundary inputs.
-2. **Malformed internal state is not fuzzed.** Mutants weakening `isValidState` (e.g., `&&` instead of `||` for integer/non-negative checks, `#89/#97/#105/#113`) survived the property suite because it generates reachable valid states only. The spec requires safe handling of invalid state, but no test asserts it.
-3. **Invalid-path decision fields are underspecified/untested.** Mutants corrupting `remaining` on the invalid-input early return (`#154/#156`) survived: properties assert `denied_invalid` + state unchanged, but not the full decision shape on invalid paths. This is both a test gap and a small spec ambiguity to tighten.
+1. **Input-type validation gaps (`#47`, `#76`).** Both suites miss mutants that drop the `typeof` checks for `key` and `requestId` — they test empty strings but never non-string values like `key: 123`.
+2. **Allowed-decision reason and zero-cost idempotency (`#240`, `#213`).** Neither suite asserts `reason === "allowed"` on the capacity-allow path (`#240` changes it to `""`), and no test replays a zero-cost request with the same `requestId` (`#213`).
+3. **Defensive state and invalid-path decision fields (`#89/#97/#105/#113`, `#148/#154/#156`).** Malformed internal state is never fuzzed, and `remaining`/`resetAtMs` on `denied_invalid` paths are underspecified in `SPEC.md` and untested — a real gap plus a spec ambiguity.
 
-Also observed: some survivors are equivalent/noise (e.g., `initialState().seenRequestIds` sentinel `#2`), and the stateful `RateLimiter` wrapper had no-coverage mutants in the properties-only run because that suite targets the pure `evaluate()` core.
+The remaining survivors are mostly equivalent mutants (e.g. `#241/#243` penalty boundary when `penaltyMs == 0`, `#8` redundant `typeof` guard) or no-coverage branches (e.g. the `RateLimiter` wrapper in the properties-only run).
 
 ## Repro
 
 ```sh
 npm ci
-npm run test                 # type-safe unit + property tests (fast)
+npm run test                 # unit + property tests (fast)
 npx tsc -p tsconfig.json --noEmit
+npm run report -- --check    # verify committed scoreboard against committed raw reports
 ```
 
 Full mutation runs (slower; same commands CI uses on manual/scheduled runs):
@@ -47,7 +54,7 @@ Full mutation runs (slower; same commands CI uses on manual/scheduled runs):
 ```sh
 npm run mutate:baseline      # Stryker vs agent-baseline suite -> reports/mutation/baseline.json
 npm run mutate:properties    # Stryker vs property suite      -> reports/mutation/properties.json
-npm run report               # builds results/summary.json + results/summary.md
+npm run report               # rebuilds results/summary.json + results/summary.md from raw reports
 ```
 
 ## Repo layout
@@ -55,10 +62,11 @@ npm run report               # builds results/summary.json + results/summary.md
 - `SPEC.md` — rate-limiter spec (15 invariants, explicit non-goals)
 - `src/rate-limiter.ts` — pure `evaluate(state, config, request)` core + thin `RateLimiter` adapter
 - `tests/agent-baseline/` — agent-style baseline tests
-- `tests/properties/` — fast-check property/invariant tests
-- `scripts/make-scoreboard.ts` — generates `results/summary.*` from Stryker JSON
-- `results/` — committed scoreboard + manual survivor notes
-- `.github/workflows/eval.yml` — PR: typecheck + tests; manual/scheduled: full Stryker mutation
+- `tests/properties/` — fast-check property/invariant tests (`await fc.assert(...)` so failures are real test failures, not unhandled rejections)
+- `reports/mutation/*.json` — committed raw Stryker reports (verifiable receipts)
+- `scripts/make-scoreboard.ts` — deterministic scoreboard generator + `--check` verifier
+- `results/` — scoreboard (`summary.json`, `summary.md`) + manual survivor notes (`notes.md`)
+- `.github/workflows/eval.yml` — PR: typecheck + tests + receipt verification; manual/scheduled: full Stryker mutation
 
 ## Scope / non-goals
 
