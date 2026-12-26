@@ -1,54 +1,55 @@
 # Mutation Notes (manual survivor inspection)
 
-Source: `results/summary.json` (generated 2026-12-25T04:58:50.638Z).
+Receipts: `reports/mutation/baseline.json` and `reports/mutation/properties.json` (committed raw Stryker outputs); `results/summary.json` / `results/summary.md` are regenerated from them. Both runs mutate the same 273 mutants in `src/rate-limiter.ts` (identical mutant IDs).
 
-- `agent-baseline`: 273 mutants, 141 killed, 86 survived, 0 timeout, 46 no-coverage, score 51.65%.
-- `properties`: 273 mutants, 71 killed, 42 survived, 0 timeout, 28 no-coverage, 132 runtime errors, score 50.35% (denominator 141; runtime/compile errors excluded from score).
-- Inspected: 10 survivors/no-coverage mutants (IDs from Stryker JSON reports) across both suites.
+- `agent-baseline`: 141 killed, 86 survived, 0 timeout, 46 no-coverage -> **51.65%**
+- `properties`: 203 killed, 42 survived, 0 timeout, 28 no-coverage -> **74.36%**
+- Head-to-head: 133 killed by both, **70 killed only by properties**, 8 killed only by baseline (mostly `RateLimiter` wrapper), 32 survived by both, 19 no-coverage in both.
 
-## 1) Real spec/test gaps
+Inspected 10+ survivors from the 32 shared survivors (plus no-coverage mutants). Mutant IDs refer to the Stryker JSON reports.
 
-- **`#58` (Survived, baseline) — `src/rate-limiter.ts:86` `request.cost <= 0`**  
-  Mutant rejects `cost == 0` as invalid. The agent-baseline suite never exercises a zero-cost request, so it misses this. The properties suite catches it via INV15 (zero-cost allowed when not blocked/invalid). *Gap: baseline missing a zero-cost case.*
+## 1) Real spec/test gap
 
-- **`#76` (Survived, baseline) — `src/rate-limiter.ts:89` empty `requestId` guard flipped to `false`**  
-  Mutant would accept `requestId: ""`. Baseline has no test for empty requestId; properties INV13 kills this (`requestId: ""` must be `denied_invalid`). *Gap: baseline missing invalid-idempotency-key validation case.*
+- **`#47` (Survived both) — `src/rate-limiter.ts:85` `typeof request.key !== "string"` -> `false`**  
+  Non-string keys (e.g. `key: 123`) are accepted. INV13 tests `key: ""` but never a non-string key. *Gap: invalid input types are only partially covered.*
+- **`#76` (Survived both) — `src/rate-limiter.ts:89` `typeof request.requestId !== "string"` -> `false`**  
+  Non-string `requestId` (e.g. `123`) is accepted into `seenRequestIds`. INV13 tests empty string `requestId: ""` but not a non-string value. *Gap: same input-type coverage hole for idempotency keys.*
+- **`#240` (Survived both) — `src/rate-limiter.ts:223` `"allowed"` -> `""`**  
+  Corrupts `reason` on the capacity-allow path. Baseline asserts `allowed`/`remaining` but not `reason`; INV6 checks `res.decision.allowed && res.decision.reason === "allowed"` which short-circuits when `reason` is corrupted. *Gap: `reason === "allowed"` is never asserted on allowed decisions.*
+- **`#213` (Survived both) — `src/rate-limiter.ts:203` `request.cost === 0` -> `false`**  
+  Zero-cost requests no longer record their `requestId` as seen. INV15 only checks `allowed` and `used`; no test replays a zero-cost request with the same `requestId`. *Gap: idempotency of zero-cost requests is untested (and SPEC.md is silent on whether it is required).*
+- **`#166` (Survived both) — `src/rate-limiter.ts:156` `-1` -> `+1` in `lastSeenNowMs !== -1`**  
+  Disables the monotonic-time guard specifically when `lastSeenNowMs == 1`. INV12 only tests `lastSeenNowMs == 100`. *Gap: clock-skew guard tested at a single timestamp; a sharp property/test boundary to add.*
+- **`#89/#97/#105/#113` (Survived both) — `src/rate-limiter.ts:105-108` `||` -> `&&` in `isValidState`**  
+  Accepts malformed state fields (e.g. `used: 1.5`). Neither suite fuzzes malformed internal state objects. *Gap: defensive validation is untested from the pure `evaluate()` entry point.*
+- **`#148/#150/#152/#154/#155/#156` (Survived both) — `src/rate-limiter.ts:140-144` invalid-path `safeReset`/`safeRemaining`**  
+  Corrupts decision fields on the `denied_invalid` early return. Both suites assert `reason`/state-unchanged but not `remaining` or `resetAtMs` on invalid inputs. *Gap + small spec ambiguity: SPEC.md requires non-negative accounting but does not pin invalid-path decision fields.*
 
-- **`#17` / `#24` (Survived, baseline) — `src/rate-limiter.ts:73-74` boundary operators (`limit <= 0`, `windowMs < 0`)**  
-  Mutants make `limit == 0` or `windowMs == 0` be treated differently than spec. Baseline only uses `limit: 5, windowMs: 1000`, so it never probes boundary-valid configs. Properties partially constrain this via generated valid configs, but the suite does not assert “valid config must not yield `denied_invalid`” as a standalone invariant, so some boundary-config mutants survive. *Gap: missing explicit boundary-validity tests (e.g., `limit: 0` is valid; `windowMs: 0` is invalid).*
+## 2) Equivalent mutant (same observable behavior under the spec)
 
-- **`#89/#97/#105/#113` (Survived, properties) — `src/rate-limiter.ts:105-108` `isValidState` uses `&&` instead of `||`**  
-  Mutant accepts non-integer, non-negative state fields (e.g., `used: 1.5`) because `!isInteger(x) && x < 0` is false. The properties suite generates reachable/valid states and never feeds malformed state objects, so it doesn't detect this. *Gap: no property/test fuzzing malformed internal state; spec requires integer/non-negative state but tests don't assert it.*
+- **`#241/#243` (Survived both) — `src/rate-limiter.ts:228` `penaltyMs > 0` -> `true` / `>= 0`**  
+  With `penaltyMs == 0`, `blockedUntilMs` becomes `nowMs`; since the block check is strict (`nowMs < blockedUntilMs`), the state change is never observable. Equivalent.
+- **`#8` (Survived both) — `src/rate-limiter.ts:69` `typeof value === "number"` -> `true`**  
+  `Number.isInteger(value)` already rejects non-numbers, so the redundant type check has no observable effect. Equivalent.
+- **`#206` (Survived both) — `src/rate-limiter.ts:195` `request.requestId !== undefined` -> `true`**  
+  For valid states `seenRequestIds` contains only strings, so `includes(undefined)` is always false. Equivalent under valid inputs.
+- **`#2` (Survived both) — `src/rate-limiter.ts:63` `seenRequestIds: []` -> `["Stryker was here"]`**  
+  Equivalent under current generated inputs and tests, with a caveat: a real user choosing that literal `requestId` would collide. Classified as noise under the current oracle; kill it by asserting `initialState().seenRequestIds` is empty.
 
-- **`#154/#156` (Survived, properties) — `src/rate-limiter.ts:144` invalid-path `remaining` calculation (`Math.min` / `limit - burst`)**  
-  Mutants corrupt the `remaining` value returned on the invalid-input early-return path. Current properties check remaining mainly on normal paths; the invalid-input property asserts `denied_invalid` + state unchanged but not the `remaining/resetAt` fields. *Gap: spec says “no negative accounting” / safe decision even on invalid input, but decision-field expectations for invalid paths are underspecified and untested.*
+## 3) No coverage / unreachable branch
 
-## 2) Equivalent mutants (same observable behavior under the spec)
+- **`#251/#252/#260/#262/#265` (28 NoCoverage in properties) — `src/rate-limiter.ts:247-284` `RateLimiter` wrapper**  
+  The property suite targets the pure `evaluate()` core; the stateful adapter is out of its scope. Seven of these are killed by the agent baseline (`baselineOnlyKilled`). *Not dead code — suite-scope coverage gap.*
+- **`#88/#91/#96/#99/#104/#107/#112/#115/#122/#126` (NoCoverage in baseline, Survived in properties) — `src/rate-limiter.ts:105-110` defensive `isValidState` branches**  
+  Not reachable via normal API use because states are only created by `initialState()` / `cloneState()`. Reachable only if malformed state is passed directly to `evaluate()`. *Effectively unreachable without targeted invalid-state fuzzing (see gap above).*
+- **19 mutants with `NoCoverage` in both suites** — mostly defensive fallback branches on invalid internal state/config combinations. Same cause.
 
-- **`#2` (Survived, both) — `src/rate-limiter.ts:63` `initialState().seenRequestIds` `[]` -> `["Stryker was here"]`**  
-  Every caller gets `initialState()`/cloned arrays; tests compare states produced by the same implementation. There is no spec-observable external oracle for the literal initial sentinel contents beyond “empty/no seen IDs”. Under current tests this behaves equivalently. *Action: make the invariant explicit (e.g., assert `seenRequestIds` deep-equals `[]`) if we want to pin it.*
+## Follow-ups (to close real gaps)
 
-- **`#8` (Survived, both) — `src/rate-limiter.ts:69` `isInteger` guard relaxed (`typeof === "number"` forced true)**  
-  `Number.isInteger` already implies numeric type in practice; with the surrounding type checks and integer-only generated inputs, this mutant is effectively equivalent for observable behavior. *Equivalent/noise given JS number semantics and current spec surface.*
+1. Add invalid-type cases (`key: 123`, `requestId: 123`) to INV13.
+2. Assert `reason === "allowed"` on every allowed decision, and assert `remaining`/`resetAtMs` on `denied_invalid` paths (or mark them unspecified in SPEC.md).
+3. Test clock-skew guard with `lastSeenNowMs == 1` and zero-cost `requestId` replay.
+4. Fuzz malformed state objects in a dedicated property (or document `evaluate()`'s state precondition in SPEC.md).
+5. Add wrapper-focused tests if we want the properties suite to also cover `RateLimiter`.
 
-- **`#164/#166` (Survived, properties) — `src/rate-limiter.ts:156` invalid-config/state early-return condition tweaked**  
-  The function already returns a safe `denied_invalid` decision for invalid input; several mutants only change *which* fallback branch computes the safe decision, not the observable result for inputs the spec considers valid/handled. Classified as equivalent/low-signal unless we tighten spec for malformed internal state shape.
-
-## 3) No coverage / unreachable (by the suite)
-
-- **`#251/#252/#260/#262/#265` (NoCoverage, properties) — `src/rate-limiter.ts:247-284` `RateLimiter` wrapper methods (`setConfig`/`getState`/`check`)**  
-  The properties suite only exercises the pure `evaluate()` function, so the stateful adapter is not covered there (baseline covers some wrapper behavior, but these specific mutants remained no-coverage in the properties run). *Not unreachable code; just out of scope for the properties suite.*
-
-- **`#94/#102/#110/#119/#123/#133` (NoCoverage, baseline & properties) — `src/rate-limiter.ts:105-110` parts of `isValidState`**  
-  Defensive validation for malformed internal state is rarely/never hit by generated reachable states or baseline cases. *Defensive branch with no direct coverage; needs targeted invalid-state tests to become meaningful.*
-
-- **`#150/#171` (Survived/weakly covered) — `src/rate-limiter.ts:141,157` invalid-path/reset math**  
-  Only triggered on invalid/stale-state defensive paths; not exercised with assertions on those fields. *Effectively no meaningful coverage of invalid-path decision details.*
-
-## Follow-ups (to strengthen the harness)
-
-1. Add property/spec cases for malformed state objects (non-integer/negative fields) to kill `isValidState` survivors.
-2. Add explicit boundary tests: `limit=0` valid, `windowMs=0` invalid, `cost=0` valid, empty `requestId` invalid.
-3. Assert invalid-path decision fields (`remaining`, `resetAtMs`, `retryAfterMs`) or mark them as unspecified in `SPEC.md`.
-4. Run mutation on the wrapper separately (or include wrapper-focused tests in the properties/baseline suite) to reduce no-coverage noise.
-5. Investigate the 132 runtime errors in the properties mutation run (likely mutant-induced exceptions interacting with fast-check/shrinking) and confirm they are not masking real gaps.
+Reproduce/verify every number in this file: `npm run report -- --check`.

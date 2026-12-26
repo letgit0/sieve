@@ -68,7 +68,7 @@ The following must hold for all valid configurations, all reachable states, and 
    - A blocked denial does not consume budget.
 
 10. **Penalty application on abuse**
-    - When a request exceeds the effective capacity (`cost > limit + burst` or `used + cost > limit + burst` depending on policy; see rule below) and `penaltyMs > 0`, the key becomes blocked until `max(blockedUntilMs, nowMs + penaltyMs)`.
+    - When a request is denied for exceeding effective capacity (`used + cost > limit + burst` in the active window) and `penaltyMs > 0`, the key becomes blocked until `max(blockedUntilMs, nowMs + penaltyMs)`.
     - The abuse decision itself is denied and does not consume budget.
 
 11. **Abuse definition is explicit**

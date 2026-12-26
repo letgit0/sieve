@@ -2,7 +2,7 @@ node_modules/
 dist/
 coverage/
 .stryker-tmp/
-reports/mutation/
+reports/mutation/*.html
 *.log
 .DS_Store
 Thumbs.db

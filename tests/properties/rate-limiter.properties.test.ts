@@ -47,8 +47,8 @@ const reachableStateArb: fc.Arbitrary<Reachable> = fc
   });
 
 describe("rate limiter properties (spec invariants)", () => {
-  it("INV1: deterministic - same state/config/request => same result", () => {
-    fc.assert(
+  it("INV1: deterministic - same state/config/request => same result", async () => {
+    await fc.assert(
       fc.property(reachableStateArb, requestArb, ({ config, state }: Reachable, request: RateLimitRequest) => {
         const a = evaluate(state, config, request);
         const b = evaluate(structuredClone(state), config, structuredClone(request));
@@ -58,8 +58,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV2/3: no negative accounting and remaining = cap - used", () => {
-    fc.assert(
+  it("INV2/3: no negative accounting and remaining = cap - used", async () => {
+    await fc.assert(
       fc.property(reachableStateArb, requestArb, ({ config, state }: Reachable, request: RateLimitRequest) => {
         const { state: next, decision } = evaluate(state, config, request);
         const cap = config.limit + (config.burst ?? 0);
@@ -77,8 +77,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV4/5: window reset and boundary are well-formed", () => {
-    fc.assert(
+  it("INV4/5: window reset and boundary are well-formed", async () => {
+    await fc.assert(
       fc.property(
         configArb,
         keyArb,
@@ -100,8 +100,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV6: allow iff within capacity when not blocked/invalid; denied over-limit does not consume budget", () => {
-    fc.assert(
+  it("INV6: allow iff within capacity when not blocked/invalid; denied over-limit does not consume budget", async () => {
+    await fc.assert(
       fc.property(
         // Use a large window so the sequence stays in one window (window reset is tested separately).
         fc.record({
@@ -136,8 +136,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV7/8: idempotent requestId does not double-count within a window, but can count in a new window", () => {
-    fc.assert(
+  it("INV7/8: idempotent requestId does not double-count within a window, but can count in a new window", async () => {
+    await fc.assert(
       fc.property(
         configArb,
         keyArb,
@@ -165,8 +165,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV9/10/11: blocked denies without consuming budget and does not extend block; abuse applies penalty", () => {
-    fc.assert(
+  it("INV9/10/11: blocked denies without consuming budget and does not extend block; abuse applies penalty", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           limit: fc.integer({ min: 0, max: 5 }),
@@ -204,8 +204,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV12: non-monotonic time is rejected and does not mutate state", () => {
-    fc.assert(
+  it("INV12: non-monotonic time is rejected and does not mutate state", async () => {
+    await fc.assert(
       fc.property(configArb, keyArb, (config: RateLimitConfig, key: string) => {
         const first = evaluate(initialState(), config, { key, cost: 0, nowMs: 100 });
         const before = structuredClone(first.state);
@@ -250,14 +250,8 @@ describe("rate limiter properties (spec invariants)", () => {
     }
   });
 
-  it("INV14: different keys do not affect each other (wrapper independence)", () => {
-    // Pure evaluate() is per-key by design; this checks the stateful wrapper keeps keys isolated.
-    // (Wrapper imported lazily to keep this file focused on pure properties.)
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-  });
-
-  it("INV14 (pure): evaluating one key's state doesn't require or mutate another's", () => {
-    fc.assert(
+  it("INV14: evaluating one key's state doesn't require or mutate another's", async () => {
+    await fc.assert(
       fc.property(configArb, requestArb, requestArb, (config: RateLimitConfig, r1: RateLimitRequest, r2: RateLimitRequest) => {
         fc.pre(r1.key !== r2.key);
         // Simulate independent key states:
@@ -279,8 +273,8 @@ describe("rate limiter properties (spec invariants)", () => {
     );
   });
 
-  it("INV15: zero-cost request is allowed when not blocked/invalid and does not consume budget", () => {
-    fc.assert(
+  it("INV15: zero-cost request is allowed when not blocked/invalid and does not consume budget", async () => {
+    await fc.assert(
       fc.property(reachableStateArb, keyArb, fc.integer({ min: 0, max: 10_000 }), ({ config, state }: Reachable, key: string, nowMs: number) => {
         // Force a non-stale timestamp relative to this state's lastSeenNowMs to test the zero-cost rule itself.
         const safeNow = Math.max(nowMs, state.lastSeenNowMs === -1 ? 0 : state.lastSeenNowMs);

@@ -29,6 +29,9 @@ jobs:
       - name: Test
         run: npm run test
 
+      - name: Verify scoreboard matches committed raw reports
+        run: npm run report -- --check
+
   mutation:
     name: mutation (manual/scheduled)
     if: github.event_name != 'pull_request'
