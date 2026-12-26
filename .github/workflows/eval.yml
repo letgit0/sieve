@@ -1,0 +1,66 @@
+name: eval
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1" # weekly (Mon 06:17 UTC) - full mutation runs
+
+jobs:
+  fast-checks:
+    name: typecheck + tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc -p tsconfig.json --noEmit
+
+      - name: Test
+        run: npm run test
+
+  mutation:
+    name: mutation (manual/scheduled)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: fast-checks
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install
+        run: npm ci
+
+      - name: Mutate agent baseline
+        run: npm run mutate:baseline
+
+      - name: Mutate properties
+        run: npm run mutate:properties
+
+      - name: Build scoreboard
+        run: npm run report
+
+      - name: Upload mutation reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-results
+          path: |
+            reports/mutation/
+            results/summary.json
+            results/summary.md
